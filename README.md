@@ -13,32 +13,26 @@
 [![tests](https://github.com/irahorecka/chrono24/actions/workflows/ci.yaml/badge.svg)](https://github.com/irahorecka/chrono24/actions)
 [![Licence](https://img.shields.io/badge/license-MIT-blue.svg)](https://raw.githubusercontent.com/irahorecka/chrono24/main/LICENSE)
 
-## Dealing with Cloudflare Restrictions
-
-> [!WARNING]
-> **Live requests to Chrono24 may be blocked.** Cloudflare can answer with a challenge that this library can't pass, in which case it raises `BotChallengeException`.
-
-## Parsing Saved Pages
-
-If you have saved a page from your browser, you can parse it without sending any requests. Chrono24's terms still apply to what you do with the data.
-
-```python
-from pathlib import Path
-
-import chrono24
-
-# A search results page: one dictionary per listing
-listings = chrono24.parse_listings(Path("search.html").read_bytes())
-
-# A single listing's page: its detailed fields
-details = chrono24.parse_listing_details(Path("listing.html").read_bytes())
-```
-
 ## Installation
 
 ```bash
-pip install chrono24
+pip install chrono24                # core (offline parsing, basic HTTP)
+pip install chrono24[browser]       # + automatic Cloudflare challenge solving (selenium)
+pip install chrono24[fast]          # + browser-grade TLS fingerprints (curl_cffi)
+pip install chrono24[all]           # everything
 ```
+
+## Cloudflare Handling
+
+Chrono24 uses Cloudflare, which may challenge automated requests. The library handles this automatically:
+
+1. **`curl_cffi`** (optional) — makes requests with a real Chrome TLS fingerprint, avoiding challenges triggered by TLS detection alone.
+2. **`selenium`** (optional) — when a managed challenge is served, a Chrome instance solves it and continues fetching pages through the browser session. Requires Chrome to be installed.
+3. **Fallback** — without either extra, challenges raise `BotChallengeException`.
+
+For best results: `pip install chrono24[all]`
+
+> The first request may take up to a minute while the browser solves the initial challenge. Subsequent requests in the same session reuse the browser and are fast.
 
 ## Quick Start
 
@@ -57,19 +51,15 @@ Example output:
 >>> {'id': '32322343',
     'url': 'https://chrono24.com/rolex/datejust-41mm-blue-diamond-dial-2022---126334--id32322343.htm',
     'manufacturer': 'Rolex',
-    'certification_status': 'Basic',
+    'certification_status': 'certified',
     'title': 'Rolex Datejust 41',
     'description': '41mm Blue Diamond Dial 2022 - 126334',
     'price': '$16,553',
     'shipping_price': '$396',
-    'location': 'Düsseldorf, Germany.',
+    'location': 'Düsseldorf, Germany',
     'merchant_name': 'Dealer',
     'badge': 'Professional',
-    'image_urls': ['https://cdn2.chrono24.com/images/uhren/32322343-gp8hzm4ppkzsbhzc7s7bl2vh-ExtraLarge.jpg',
-    'https://cdn2.chrono24.com/images/uhren/32322343-u7wq78hxqoalnfrlag1gkt8d-ExtraLarge.jpg',
-    'https://cdn2.chrono24.com/images/uhren/32322343-93ykurb99s654x7aysnh8ljs-ExtraLarge.jpg',
-    'https://cdn2.chrono24.com/images/uhren/32322343-gxd85po61ynmoictprm1gvfq-ExtraLarge.jpg',
-    'https://cdn2.chrono24.com/images/uhren/32322343-den0sntpacmucq5zdktzul70-ExtraLarge.jpg']}
+    'image_urls': [...]}
     # ...
 ```
 
@@ -91,7 +81,7 @@ for detailed_listing in rolex_dj.detailed_search(limit=25):
     print(detailed_listing)
 ```
 
-**Note:** When using these functions, be cautious not to overwhelm Chrono24 with excessive requests. The `standard_search` method consumes 1 request per 120 posts retrieved, while `detailed_search` utilizes 1 request per individual post. Avoid flooding requests to maintain a balanced usage of the Chrono24 service and prevent any potential access limitations.
+**Note:** `.search` consumes 1 request per page of results, while `.detailed_search` uses 1 request per individual listing. Avoid flooding requests to prevent access limitations.
 
 ## API Outputs
 
@@ -102,15 +92,15 @@ Example output from `.search`:
     'id': '32322343',
     'url': 'https://chrono24.com/rolex/datejust-41mm-blue-diamond-dial-2022---126334--id32322343.htm',
     'manufacturer': 'Rolex',
-    'certification_status': 'Basic',
+    'certification_status': 'certified',
     'title': 'Rolex Datejust 41',
     'description': '41mm Blue Diamond Dial 2022 - 126334',
     'price': '$16,553',
     'shipping_price': '$396',
-    'location': 'Düsseldorf, Germany.',
+    'location': 'Düsseldorf, Germany',
     'merchant_name': 'Dealer',
     'badge': 'Professional',
-    'image_urls': [...],  # List of image URLs
+    'image_urls': [...],
 }
 ```
 
@@ -121,7 +111,7 @@ Example output from `.detailed_search`, which extends results from `.search`:
     'id': '32322343',
     'url': 'https://chrono24.com/rolex/datejust-41mm-blue-diamond-dial-2022---126334--id32322343.htm',
     'manufacturer': 'Rolex',
-    'certification_status': 'Basic',
+    'certification_status': 'certified',
     'title': 'Rolex Datejust 41',
     'description': '41mm Blue Diamond Dial 2022 - 126334',
     'price': '$16,553',
@@ -253,6 +243,18 @@ rolex_dj.count
 # >>> 35582
 rolex_dj.url
 # >>> 'https://www.chrono24.com/rolex/datejust--mod45.htm?dosearch=true&query=Rolex+DateJust'
+```
+
+## Parsing Saved Pages
+
+If you have a page saved from your browser, you can parse it offline:
+
+```python
+from pathlib import Path
+import chrono24
+
+listings = chrono24.parse_listings(Path("search.html").read_bytes())
+details = chrono24.parse_listing_details(Path("listing.html").read_bytes())
 ```
 
 ## Exceptions

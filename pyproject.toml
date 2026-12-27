@@ -25,10 +25,15 @@ classifiers = [
 requires-python = ">=3.7"
 dependencies = [
     "beautifulsoup4>=4.15.0",
-    "faker>=30.0.0",
     "requests>=2.34.2",
     "tenacity>=8.2.0",
 ]
+
+[project.optional-dependencies]
+browser = ["selenium>=4.0.0"]
+stealth = ["undetected-chromedriver>=3.5.0"]
+fast = ["curl_cffi>=0.6.0"]
+all = ["selenium>=4.0.0", "undetected-chromedriver>=3.5.0", "curl_cffi>=0.6.0"]
 
 [project.urls]
 Homepage = "https://github.com/irahorecka/chrono24"

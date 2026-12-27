@@ -60,7 +60,7 @@ def _serve(monkeypatch, status, headers=None):
         calls.append(url)
         return make_response(url, status=status, headers=headers)
 
-    monkeypatch.setattr(session.requests, "get", get)
+    monkeypatch.setattr(session, "_http_get", get)
     return calls
 
 

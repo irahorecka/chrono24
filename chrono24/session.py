@@ -3,36 +3,100 @@ chrono24/session
 ~~~~~~~~~~~~~~~~
 """
 
-import requests
+import requests as _requests_lib
 import tenacity
 from bs4 import BeautifulSoup
-from faker import Faker
 
 from chrono24.exceptions import BotChallengeException, RequestException
 
+# Prefer curl_cffi for browser-grade TLS fingerprints; fall back to requests.
+try:
+    from curl_cffi import requests as _http
 
-def _log_retry_attempt(retry_state):
-    """Logs retry state to console if request retry failed.
+    _IMPERSONATE = "chrome"
+except ImportError:
+    _http = _requests_lib
+    _IMPERSONATE = None
 
-    Args:
-        retry_state (tenacity.retry): Retry object.
+# Browser backend — optional, used when Cloudflare challenges appear.
+try:
+    import selenium  # noqa: F401
+    from chrono24.browser import browser_get as _browser_get
+except ImportError:
+    _browser_get = None
+
+_DEFAULT_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+# Once a challenge is encountered, all requests go through the browser.
+_use_browser = False
+
+
+def _http_get(url, **kwargs):
+    """Low-level HTTP GET — the single function tests replace."""
+    if _IMPERSONATE:
+        return _http.get(url, impersonate=_IMPERSONATE, **kwargs)
+    return _http.get(url, **kwargs)
+
+
+def _make_request(url, **kwargs):
+    """GET with transparent Cloudflare challenge handling.
+
+    Uses curl_cffi (or requests) for speed.  On the first Cloudflare managed
+    challenge, switches to a persistent headless Chrome session for the rest
+    of the process lifetime.
     """
-    print(f"Retrying request... Attempt #{retry_state.attempt_number}.")
+    global _use_browser
+
+    # Already challenged before — go straight to the browser.
+    if _use_browser:
+        if _browser_get is None:
+            raise BotChallengeException(
+                "Browser backend unavailable. "
+                "pip install chrono24[browser]"
+            )
+        return _browser_get(url)
+
+    headers = kwargs.pop("headers", {})
+    if not _IMPERSONATE:
+        headers.setdefault("user-agent", _DEFAULT_UA)
+
+    response = _http_get(url, headers=headers, **kwargs)
+
+    if response.headers.get("cf-mitigated") == "challenge":
+        if _browser_get is None:
+            raise BotChallengeException(
+                f"Cloudflare challenge (HTTP {response.status_code}) for {response.url}. "
+                "pip install chrono24[browser]"
+            )
+        print("Cloudflare challenge detected — switching to browser...")
+        _use_browser = True
+        return _browser_get(url)
+
+    return response
 
 
 def _is_transient_error(error):
-    """Whether a failed request is worth retrying.
-
-    Args:
-        error (BaseException): Exception raised by the request.
-
-    Returns:
-        bool: True for connection errors, timeouts, rate limiting (429), and server errors (5xx).
-    """
-    if isinstance(error, requests.HTTPError):
+    """Whether a failed request is worth retrying."""
+    if isinstance(error, _requests_lib.HTTPError):
         status = error.response.status_code
         return status == 429 or status >= 500
-    return isinstance(error, (requests.ConnectionError, requests.Timeout))
+    if isinstance(error, (_requests_lib.ConnectionError, _requests_lib.Timeout)):
+        return True
+    # curl_cffi and other HTTP libraries
+    response = getattr(error, "response", None)
+    if response is not None:
+        status = getattr(response, "status_code", None)
+        if status:
+            return status == 429 or status >= 500
+    name = type(error).__name__
+    return "Connection" in name or "Timeout" in name
+
+
+def _log_retry_attempt(retry_state):
+    print(f"Retrying request... Attempt #{retry_state.attempt_number}.")
 
 
 RETRY_ARGS = {
@@ -43,116 +107,58 @@ RETRY_ARGS = {
 
 
 def get_html(url, error_message="Failed to execute request.", max_attempts=8):
-    """Takes URL and converts to `bs4.BeautifulSoup` object. Retries requests for `max_attempts` if request fails;
-    if request still fails thereafter, None is returned.
+    """Fetch *url* and return a parsed ``BeautifulSoup`` tree.
 
     Args:
-        url (str): URL to query and convert to `bs4.BeautifulSoup` object.
-        error_message (str, optional): Error message to print if requests failed. Defaults to "Failed to
-            execute request."
-        max_attempts (int, optional): Maximum number of re-attempts prior to forfeiting request. Defaults
-            to 8.
+        url (str): URL to fetch.
+        error_message (str): Message printed on failure.
+        max_attempts (int): Retry limit for transient errors.
 
     Returns:
-        bs4.BeautifulSoup: `bs4.BeautifulSoup` object if requested response was successful.
+        bs4.BeautifulSoup: Parsed HTML.
 
     Raises:
-        BotChallengeException: The request was answered with a Cloudflare challenge.
-        RequestException: The request failed.
+        BotChallengeException: Cloudflare challenge could not be solved.
+        RequestException: The request failed after retries.
     """
     response = get_response(url, error_message=error_message, max_attempts=max_attempts)
     return BeautifulSoup(response.text, "html.parser")
 
 
-def get_response(*args, error_message="Failed to execute request.", max_attempts=8, **kwargs):
-    """Makes get request using the tenacity wrapper to retry failed requests. Returns response object if
-    request is successful; returns None if request failed after max retries.
+def get_response(url, error_message="Failed to execute request.", max_attempts=8, **kwargs):
+    """Fetch *url* and return the raw response.
 
     Args:
-        *args (Any): Positional arguments to pass to `requests.Session().get`.
-        error_message (str, optional): Error message to print if requests failed. Defaults to "Failed to
-            execute request."
-        max_attempts (int, optional): Maximum number of re-attempts prior to forfeiting request. Defaults
-            to 8.
-        **kwargs (Any): Keyword arguments to pass to `requests.Session().get`.
+        url (str): URL to fetch.
+        error_message (str): Message printed on failure.
+        max_attempts (int): Retry limit for transient errors.
 
     Returns:
-        requests.models.Response: Returns response if request was successful.
+        Response: The HTTP response object.
 
     Raises:
-        BotChallengeException: The request was answered with a Cloudflare challenge.
-        RequestException: The request failed.
+        BotChallengeException: Cloudflare challenge could not be solved.
+        RequestException: The request failed after retries.
     """
     try:
-        return _get_tenacity_wrapped_response(*args, max_attempts=max_attempts, **kwargs)
+        return _get_tenacity_wrapped_response(url, max_attempts=max_attempts, **kwargs)
+    except BotChallengeException:
+        raise
     except tenacity.RetryError as e:
         print(error_message)
         cause = e.last_attempt.exception()
         raise RequestException(str(cause)) from cause
-    except requests.RequestException as e:
+    except Exception as e:
         print(error_message)
         raise RequestException(str(e)) from e
 
 
-def _get_tenacity_wrapped_response(*args, max_attempts=8, **kwargs):
-    """Makes tenacity-wrapped get request and retries request if it fails.
-
-    Args:
-        *args (Any): Positional arguments to pass to `requests.Session().get`.
-        max_attempts (int): Maximum number of re-attempts prior to forfeiting request. Defaults to 8.
-        **kwargs (Any): Keyword arguments to pass to `requests.Session().get`.
-
-    Returns:
-        requests.models.Response : Returns response and session object if request was successful.
-
-    Raises:
-        tenacity.RetryError: Failed to get request after max retries.
-        requests.exceptions.HTTPError: A non-transient HTTP error occurred.
-        BotChallengeException: The request was answered with a Cloudflare challenge.
-    """
+def _get_tenacity_wrapped_response(url, max_attempts=8, **kwargs):
+    """Retry-wrapped GET request."""
     retry_args = RETRY_ARGS.copy()
     retry_args["stop"] = tenacity.stop.stop_after_attempt(max_attempts)
     for attempt in tenacity.Retrying(**retry_args):
         with attempt:
-            response = requests.get(
-                *args,
-                **kwargs,
-                headers={**_generate_dom_specific_header(), **kwargs.get("headers", {})},
-            )
-            if response.headers.get("cf-mitigated") == "challenge":
-                raise BotChallengeException(
-                    f"Cloudflare challenge (HTTP {response.status_code}) for {response.url}"
-                )
+            response = _make_request(url, **kwargs)
             response.raise_for_status()
             return response
-
-
-def _generate_dom_specific_header():
-    """Generates a simplified DOM-specific HTTP header using the Faker library.
-
-    Returns:
-        dict: A dictionary containing dynamically generated HTTP headers.
-    """
-    # Initialize Faker
-    faker = Faker()
-    # Static headers with dynamic tweaks for slight variations
-    headers = {
-        "accept": "*/*",
-        "accept-encoding": "gzip, deflate",
-        "accept-language": faker.random_element(
-            elements=["pt-PT,pt;q=0.9,en-US;q=0.8,en;q=0.7", "en-US,en;q=0.9,fr-FR;q=0.8,fr;q=0.7"]
-        ),
-        "cookie": f"uid={faker.uuid4()}",  # Dynamic UID for each session
-        "referer": faker.url(),  # Dynamic referer URL
-        "sec-ch-ua": f'" Not A;Brand";v="99", "Chromium";v="{faker.random_int(90, 100)}", "Google Chrome";v="{faker.random_int(90, 100)}"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": f'"{faker.random_element(elements=["Windows", "Linux", "macOS"])}"',  # Randomize platform
-        "sec-fetch-dest": "empty",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-site": "same-origin",
-        "user-agent": faker.user_agent(),  # Generate a realistic User-Agent string
-    }
-    # Optional: Add minor headers to further mimic real requests
-    headers["X-Requested-With"] = faker.random_element(elements=["XMLHttpRequest", "Fetch"])
-    headers["Pragma"] = "no-cache"  # Prevents caching
-    return headers

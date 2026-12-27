@@ -11,7 +11,7 @@ import chrono24
 from fake_site import fake_get
 
 # Fetch listings up-front from the offline fake site
-_PATCH = patch("chrono24.session.requests.get", fake_get)
+_PATCH = patch("chrono24.session._http_get", fake_get)
 _PATCH.start()
 ROLEX_DJ = chrono24.query("Rolex DateJust")
 DEFAULT_QUERY = chrono24.query("")  # Query with an empty string to test default behavior
