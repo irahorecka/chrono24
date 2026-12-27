@@ -14,3 +14,9 @@ class RequestException(Exception):
     """Invalid request or repeated requests failed."""
 
     pass
+
+
+class BotChallengeException(RequestException):
+    """Request was answered with a Cloudflare challenge instead of the page."""
+
+    pass

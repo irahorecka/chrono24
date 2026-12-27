@@ -3,13 +3,16 @@ tests/test_api
 ~~~~~~~~~~~~~~
 """
 
-from functools import reduce
+from unittest.mock import patch
 
 from pytest import mark
 
 import chrono24
+from fake_site import fake_get
 
-# Fetch listings up-front to avoid flooding Chrono24 with requests
+# Fetch listings up-front from the offline fake site
+_PATCH = patch("chrono24.session.requests.get", fake_get)
+_PATCH.start()
 ROLEX_DJ = chrono24.query("Rolex DateJust")
 DEFAULT_QUERY = chrono24.query("")  # Query with an empty string to test default behavior
 SEARCH_LIMIT = 3
@@ -17,6 +20,7 @@ SEARCH_LIMIT = 3
 # Perform initial searches for listings and detailed listings
 LISTINGS = list(ROLEX_DJ.search(limit=SEARCH_LIMIT))
 DETAILED_LISTINGS = list(ROLEX_DJ.detailed_search(limit=SEARCH_LIMIT))
+_PATCH.stop()
 
 # Group standard and detailed listings for parameterized tests
 JOINED_LISTINGS = (LISTINGS, DETAILED_LISTINGS)
@@ -61,6 +65,12 @@ def test_large_search_limit_reached():
     limit = 150
     listings = list(ROLEX_DJ.search(limit=limit))
     assert len(listings) == limit, f"Expected {limit} listings, got {len(listings)}."
+
+
+def test_search_reaches_every_page():
+    """Test that a search without a limit yields each listing once."""
+    ids = [listing["id"] for listing in ROLEX_DJ.search()]
+    assert len(ids) == len(set(ids)) == ROLEX_DJ.count
 
 
 def test_standard_listing_keys():

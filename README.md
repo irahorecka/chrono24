@@ -16,13 +16,23 @@
 ## Dealing with Cloudflare Restrictions
 
 > [!WARNING]
-> **Cloudflare anti-bot protection blocks direct API access.**
+> **Live requests to Chrono24 may be blocked.** Cloudflare can answer with a challenge that this library can't pass, in which case it raises `BotChallengeException`.
 
-If you encounter issues retrieving listings from Chrono24 due to Cloudflare’s anti-scraping measures, consider using [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr). This open-source proxy solution bypasses Cloudflare’s protections.  
+## Parsing Saved Pages
 
-To get started:  
-1. Follow the [installation guide](https://github.com/FlareSolverr/FlareSolverr#Installation) to spin up the Docker container.  
-2. Route your API requests through FlareSolverr to retrieve the desired HTML content.  
+If you have saved a page from your browser, you can parse it without sending any requests. Chrono24's terms still apply to what you do with the data.
+
+```python
+from pathlib import Path
+
+import chrono24
+
+# A search results page: one dictionary per listing
+listings = chrono24.parse_listings(Path("search.html").read_bytes())
+
+# A single listing's page: its detailed fields
+details = chrono24.parse_listing_details(Path("listing.html").read_bytes())
+```
 
 ## Installation
 
@@ -251,6 +261,7 @@ The `chrono24` package handles specific exceptions that might occur during its u
 
 - `NoListingsFoundException`: Raised when no listings are found.
 - `RequestException`: Raised when a request error occurs or repeated requests fail.
+- `BotChallengeException`: A subclass of `RequestException`, raised without retrying when Cloudflare answers with a challenge.
 
 ```python
 import chrono24

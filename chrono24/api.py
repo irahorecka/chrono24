@@ -3,10 +3,11 @@ chrono24/api
 ~~~~~~~~~~~~
 """
 
-import json
+import math
 import re
 import time
 from functools import lru_cache
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -17,6 +18,9 @@ from chrono24.session import get_html, get_response
 BASE_URL = "https://chrono24.com"
 NULL_VALUE = "null"
 RE_PATTERN_COMMA_SEPARATED_NUM = r"\b\d{1,3}(?:,\d{3})*\b"
+RE_PATTERN_LISTING_COUNT = re.compile(r"^\s*([\d,]+) listings?\s*$")
+RE_PATTERN_LISTING_ID = re.compile(r"--id(\d+)\.htm")
+LISTING_SELECTOR = ".js-listing-item-container"
 
 
 def get_html_tag_as_text(html_tag):
@@ -45,6 +49,46 @@ def get_html_tag_attribute_as_text(html_tag, attr):
     # Get attribute text from HTML tag or return NULL_VALUE if tag is None
     html_tag_text = html_tag.get(attr, "").strip() if html_tag else ""
     return html_tag_text or NULL_VALUE
+
+
+def parse_listings(html):
+    """Parse the listings in a search results page you already have, such as one saved from a
+    browser. Makes no requests.
+
+    Args:
+        html (str or bytes): HTML of a search results page.
+
+    Returns:
+        list: One dictionary per listing, with the same keys as `Query.search`.
+
+    Raises:
+        NoListingsFoundException: The HTML contains no listings.
+    """
+    container = BeautifulSoup(html, "html.parser").find(id="wt-watches")
+    tags = container.select(LISTING_SELECTOR) if container else []
+    if not tags:
+        raise NoListingsFoundException("No listings found.")
+
+    return [StandardListing(tag).json for tag in tags]
+
+
+def parse_listing_details(html):
+    """Parse a single listing's page that you already have. Makes no requests.
+
+    Args:
+        html (str or bytes): HTML of a listing page.
+
+    Returns:
+        dict: The details that `Query.detailed_search` adds to each listing.
+
+    Raises:
+        NoListingsFoundException: The HTML is not a listing page.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    if not soup.select_one("tbody th"):
+        raise NoListingsFoundException("No listing found.")
+
+    return DetailedListing(soup).json
 
 
 class Query:
@@ -112,9 +156,11 @@ class Query:
         }
         # Construct Listings instance
         listings = self._get_listings(**request_attrs)
+        # Chrono24 may return fewer listings per page than requested, so count what arrived
+        total_page_count = math.ceil(self.count / len(list(listings.htmls)))
         # Iterate through all listings pages and yield individual listings
         num_listings_yielded = 0
-        for page_number in range(1, self._total_page_count + 1):
+        for page_number in range(1, total_page_count + 1):
             # First page of listings URL is already declared - simply yield its listings
             if page_number != 1:
                 request_attrs["showPage"] = page_number
@@ -143,15 +189,6 @@ class Query:
             listings_url = listings_url.replace(".htm", f"-{page_number}.htm")
 
         return self._get_listings_with_attempts(listings_url, max_attempts=8)
-
-    @property
-    def _total_page_count(self):
-        """Calculate the total number of pages based on the total listing count.
-
-        Returns:
-            int: The total number of pages calculated based on the total listing count.
-        """
-        return self.count // self.page_size + 1
 
     @staticmethod
     def _get_standard_listing_as_json(listing_html):
@@ -241,9 +278,7 @@ class Listings:
         Yields:
             bs4.element.Tag: The HTML content representing the listing.
         """
-        listings_div = self.html.find("div", {"id": "wt-watches"})
-        # Yield individual listings as found in listings page
-        yield from listings_div.find_all("a", {"class": re.compile(r"^js-article-item")})
+        yield from self.html.find(id="wt-watches").select(LISTING_SELECTOR)
 
     @staticmethod
     def _get_total_count(html):
@@ -258,20 +293,12 @@ class Listings:
         Raises:
             NoListingsFoundException: Raised if the query is invalid or no listing count is found.
         """
-        # Find the script tag that contains `window.metaData`
-        script = html.find("script", string=re.compile("window.metaData"))
-        # Use regex to extract the JSON string
-        pattern = re.compile(r"window.metaData = ({.*?});", re.DOTALL)
-        script_text = script.text
-        match = pattern.search(script_text)
-        if match:
-            metadata_json_str = match[1]
-            metadata = json.loads(metadata_json_str)
-            # Only return total count if listings are found
-            # metadata["data"] sometimes does not contain "searchResult" key - throws KeyError
-            total_count = int(metadata["data"]["searchResult"]["numResult"])
-            if total_count > 0:
-                return total_count
+        # The count is shown above the results, e.g. "53,116 listings"
+        count_tag = html.find("strong", string=RE_PATTERN_LISTING_COUNT)
+        count = RE_PATTERN_LISTING_COUNT.match(count_tag.string)[1]
+        total_count = int(count.replace(",", ""))
+        if total_count > 0:
+            return total_count
 
         raise NoListingsFoundException("No listings found.")
 
@@ -295,30 +322,57 @@ class StandardListing:
         Returns:
             dict: A dictionary containing the extracted listing information.
         """
+        href = get_html_tag_attribute_as_text(
+            self.html.select_one("a.js-listing-item-link"), "href"
+        )
+        listing_id = RE_PATTERN_LISTING_ID.search(href)
         return {
-            "id": get_html_tag_attribute_as_text(self.html, "data-article-id"),
-            "url": BASE_URL + get_html_tag_attribute_as_text(self.html, "href"),
-            "manufacturer": get_html_tag_attribute_as_text(self.html, "data-manufacturer"),
-            "certification_status": get_html_tag_attribute_as_text(
-                self.html, "data-watch-certification-status"
-            ),
-            "title": get_html_tag_as_text(
-                self.html.find(
-                    "div", class_=lambda x: x and "text-bold" in x and "text-ellipsis" in x
-                )
-            ),
+            "id": listing_id[1] if listing_id else NULL_VALUE,
+            "url": urljoin(BASE_URL, href),
+            "manufacturer": self._manufacturer(href),
+            "certification_status": self._certification_status,
+            "title": get_html_tag_as_text(self.html.select_one("p.text-bold.text-ellipsis")),
             "description": get_html_tag_as_text(
-                self.html.find("div", class_=lambda x: x and "m-b-2" in x and "text-ellipsis" in x)
+                self.html.select_one("p.text-ellipsis:not(.text-bold)")
             ),
-            "price": get_html_tag_as_text(
-                (lambda x: x.parent if x else x)(self.html.find("span", {"class": "currency"}))
-            ),
+            "price": get_html_tag_as_text(self.html.select_one(".wt-listing-item-price")),
             "shipping_price": self._shipping_price,
             "location": self._location_and_merchant_name[0],
             "merchant_name": self._location_and_merchant_name[1],
             "badge": self._badge,
             "image_urls": self._image_urls,
         }
+
+    def _manufacturer(self, href):
+        """Get the manufacturer's name, as written at the start of the listing title.
+
+        Args:
+            href (str): Link to the listing, whose first path segment is the manufacturer's slug.
+
+        Returns:
+            str: The manufacturer's name, or NULL_VALUE if the title does not start with it.
+        """
+
+        def slugify(name):
+            return re.sub(r"[\W_]", "", name).lower()
+
+        slug = slugify(urlsplit(href).path.strip("/").split("/")[0])
+        words = get_html_tag_as_text(self.html.select_one("p.text-bold.text-ellipsis")).split()
+        for end in range(1, len(words) + 1):
+            name = " ".join(words[:end])
+            if slugify(name) == slug:
+                return name
+
+        return NULL_VALUE
+
+    @property
+    def _certification_status(self):
+        """Get whether the listing carries the certified badge.
+
+        Returns:
+            str: "certified", or NULL_VALUE if there is no badge.
+        """
+        return "certified" if self.html.select_one(".certified-badge") else NULL_VALUE
 
     @property
     def _shipping_price(self):
@@ -328,9 +382,7 @@ class StandardListing:
             str: The shipping price extracted from the content, formatted as a string ('$X' format).
         """
         # Extract comma-separated shipping price
-        shipping_price_text = get_html_tag_as_text(
-            self.html.find("div", {"class": "text-muted text-sm"})
-        )
+        shipping_price_text = get_html_tag_as_text(self.html.select_one("p.text-sm.text-muted"))
         match = re.search(RE_PATTERN_COMMA_SEPARATED_NUM, shipping_price_text)
         return f'${match.group() if match else "0"}'
 
@@ -343,8 +395,8 @@ class StandardListing:
             tuple: A tuple containing the location and merchant name extracted from the content.
         """
         location = get_html_tag_attribute_as_text(
-            self.html.find("button", {"class": "js-tooltip"}), "data-content"
-        )
+            self.html.select_one("button.wt-listing-item-location"), "data-content"
+        ).rstrip(".")
         # Possible merchant names found in listings page
         merchant_names = {"Dealer", "Private Seller"}
         for merchant_name in merchant_names:
@@ -363,13 +415,10 @@ class StandardListing:
         Returns:
             list: A list of URLs representing images of the listing.
         """
-        image_divs = self.html.find_all("div", {"class": "js-carousel-cell"})
         # Modify URLs to select for extra large images
         return [
-            get_html_tag_attribute_as_text(image_div.find("img"), "data-lazy-sweet-spot-master-src")
-            .lower()
-            .replace("square_size_", "ExtraLarge")
-            for image_div in image_divs
+            image["data-lazy-sweet-spot-master-src"].lower().replace("square_size_", "ExtraLarge")
+            for image in self.html.select("img[data-lazy-sweet-spot-master-src]")
         ]
 
     @property
@@ -379,7 +428,7 @@ class StandardListing:
         Returns:
             str: The badge information related to the listing.
         """
-        badge = self.html.find("span", {"class": "article-item-article-badge"})
+        badge = self.html.select_one(".listing-item-image-badge-wrapper")
         return get_html_tag_as_text(badge)
 
 
@@ -413,7 +462,7 @@ class DetailedListing:
         product_details = {}
         for detail_section in self.html.find_all("tbody"):
             # Each table row is either a detail column (key-value pair) or a detail header or body
-            details = [section.find_all("td") for section in detail_section.find_all("tr")]
+            details = [section.find_all(["th", "td"]) for section in detail_section.find_all("tr")]
             for idx, detail in enumerate(details):
                 # Get detail key and set default detail value
                 detail_key = get_html_tag_as_text(detail[0]).lower().replace(" ", "_")
@@ -441,7 +490,7 @@ class DetailedListing:
             str: The cleaned-up product detail text.
         """
         # Add statements as necessary to tidy possible product detail values
-        product_detail = product_detail.replace("\n", " ")
+        product_detail = " ".join(product_detail.split())
         # Simplify case diameter value
         product_detail = product_detail.replace("Try it on", "").strip()
         return product_detail
@@ -471,7 +520,7 @@ class DetailedListing:
         """
         payment_keywords = {"visa", "mastercard", "american-express", "bankwire", "affirm"}
         available_payments = []
-        for payment in self.html.find_all("i", {"class": "payment-icon"}):
+        for payment in self.html.find_all(class_="payment-icon"):
             # Available payments will be found in the payment attributes class
             payment_class = "".join(payment.get("data-lazy-class", payment.get("class", [])))
             for keyword in payment_keywords:

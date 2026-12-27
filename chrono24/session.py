@@ -8,7 +8,7 @@ import tenacity
 from bs4 import BeautifulSoup
 from faker import Faker
 
-from chrono24.exceptions import RequestException
+from chrono24.exceptions import BotChallengeException, RequestException
 
 
 def _log_retry_attempt(retry_state):
@@ -20,15 +20,24 @@ def _log_retry_attempt(retry_state):
     print(f"Retrying request... Attempt #{retry_state.attempt_number}.")
 
 
+def _is_transient_error(error):
+    """Whether a failed request is worth retrying.
+
+    Args:
+        error (BaseException): Exception raised by the request.
+
+    Returns:
+        bool: True for connection errors, timeouts, rate limiting (429), and server errors (5xx).
+    """
+    if isinstance(error, requests.HTTPError):
+        status = error.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(error, (requests.ConnectionError, requests.Timeout))
+
+
 RETRY_ARGS = {
     "wait": tenacity.wait.wait_random_exponential(multiplier=1, exp_base=2),
-    "retry": tenacity.retry_if_exception_type(
-        (
-            requests.ConnectionError,
-            requests.HTTPError,
-            requests.RequestException,
-        )
-    ),
+    "retry": tenacity.retry_if_exception(_is_transient_error),
     "before_sleep": _log_retry_attempt,
 }
 
@@ -48,7 +57,8 @@ def get_html(url, error_message="Failed to execute request.", max_attempts=8):
         bs4.BeautifulSoup: `bs4.BeautifulSoup` object if requested response was successful.
 
     Raises:
-        RequestException: Repeated requests failed altogether.
+        BotChallengeException: The request was answered with a Cloudflare challenge.
+        RequestException: The request failed.
     """
     response = get_response(url, error_message=error_message, max_attempts=max_attempts)
     return BeautifulSoup(response.text, "html.parser")
@@ -70,13 +80,18 @@ def get_response(*args, error_message="Failed to execute request.", max_attempts
         requests.models.Response: Returns response if request was successful.
 
     Raises:
-        RequestException: Repeated requests failed altogether.
+        BotChallengeException: The request was answered with a Cloudflare challenge.
+        RequestException: The request failed.
     """
     try:
         return _get_tenacity_wrapped_response(*args, max_attempts=max_attempts, **kwargs)
-    except (tenacity.RetryError, requests.exceptions.HTTPError) as e:
+    except tenacity.RetryError as e:
         print(error_message)
-        raise RequestException from e
+        cause = e.last_attempt.exception()
+        raise RequestException(str(cause)) from cause
+    except requests.RequestException as e:
+        print(error_message)
+        raise RequestException(str(e)) from e
 
 
 def _get_tenacity_wrapped_response(*args, max_attempts=8, **kwargs):
@@ -92,7 +107,8 @@ def _get_tenacity_wrapped_response(*args, max_attempts=8, **kwargs):
 
     Raises:
         tenacity.RetryError: Failed to get request after max retries.
-        requests.exceptions.HTTPError: An HTTP error occurred.
+        requests.exceptions.HTTPError: A non-transient HTTP error occurred.
+        BotChallengeException: The request was answered with a Cloudflare challenge.
     """
     retry_args = RETRY_ARGS.copy()
     retry_args["stop"] = tenacity.stop.stop_after_attempt(max_attempts)
@@ -103,6 +119,10 @@ def _get_tenacity_wrapped_response(*args, max_attempts=8, **kwargs):
                 **kwargs,
                 headers={**_generate_dom_specific_header(), **kwargs.get("headers", {})},
             )
+            if response.headers.get("cf-mitigated") == "challenge":
+                raise BotChallengeException(
+                    f"Cloudflare challenge (HTTP {response.status_code}) for {response.url}"
+                )
             response.raise_for_status()
             return response
 
