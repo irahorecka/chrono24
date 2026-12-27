@@ -2,16 +2,16 @@
 requires = ["flit_core >=4.2.0,<5"]
 build-backend = "flit_core.buildapi"
 
-[tool.flit.metadata]
-module = "chrono24"
-dist-name = "chrono24"
-author = "Ira Horecka"
-author-email = "ira89@icloud.com"
-home-page = "https://github.com/irahorecka/chrono24"
-description-file = "README.md"
+[project]
+name = "chrono24"
+dynamic = ["version"]
+description = "Chrono24 API wrapper"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ira Horecka", email = "ira89@icloud.com" }]
 classifiers = [
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.7",
     "Programming Language :: Python :: 3.8",
@@ -23,4 +23,12 @@ classifiers = [
     "Topic :: Utilities",
 ]
 requires-python = ">=3.7"
-requires = ["beautifulsoup4>=4.11.0", "faker>=30.0.0", "requests>=2.28.0", "tenacity>=8.2.0"]
+dependencies = [
+    "beautifulsoup4>=4.11.0",
+    "faker>=30.0.0",
+    "requests>=2.28.0",
+    "tenacity>=8.2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/irahorecka/chrono24"
