@@ -25,7 +25,7 @@ classifiers = [
 requires-python = ">=3.7"
 dependencies = [
     "beautifulsoup4>=4.15.0",
-    "faker>=30.0.0",
+    "faker>=40.83.0",
     "requests>=2.34.2",
     "tenacity>=8.2.0",
 ]
