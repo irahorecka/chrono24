@@ -1,5 +1,5 @@
 black
 flake8
-flit>=3.11
+flit>=4.2.0
 pylint
 pytest
