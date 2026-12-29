@@ -1,7 +1,6 @@
 """
 chrono24/browser
 ~~~~~~~~~~~~~~~~
-Cloudflare challenge handling via a real Chrome browser.
 """
 
 import atexit
@@ -57,7 +56,14 @@ atexit.register(_cleanup)
 def launch_driver(headless=True):
     """Create a Chrome WebDriver with stealth patches.
 
-    Tries ``undetected-chromedriver`` first, then stock Selenium.
+    Tries ``undetected-chromedriver`` first, then falls back to stock Selenium
+    with CDP-based stealth scripts.
+
+    Args:
+        headless (bool): Whether to run Chrome in headless mode. Defaults to True.
+
+    Returns:
+        WebDriver: A configured Chrome WebDriver instance.
     """
     try:
         import undetected_chromedriver as uc
@@ -99,7 +105,11 @@ def launch_driver(headless=True):
 
 
 def _get_driver():
-    """Return the persistent driver, launching one if needed."""
+    """Return the persistent driver, launching one if needed.
+
+    Returns:
+        WebDriver: The active Chrome WebDriver instance.
+    """
     global _driver
     if _driver is not None:
         # Verify the existing session is still alive.
@@ -114,7 +124,15 @@ def _get_driver():
 
 
 def _wait_for_page(driver, timeout=90):
-    """Wait until the Cloudflare challenge clears and the page loads."""
+    """Wait until the Cloudflare challenge clears and the page loads.
+
+    Args:
+        driver (WebDriver): The Chrome WebDriver instance.
+        timeout (int): Seconds to wait before giving up. Defaults to 90.
+
+    Returns:
+        bool: True if the page loaded successfully, False on timeout.
+    """
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -175,9 +193,16 @@ def browser_get(url, timeout=90):
 
 
 class BrowserResponse:
-    """Minimal response wrapper around Selenium page source."""
+    """A minimal response object that mimics ``requests.Response``."""
 
     def __init__(self, text, url, ok=True):
+        """Initialize a BrowserResponse with page source from the browser.
+
+        Args:
+            text (str): The page source HTML.
+            url (str): The final URL after any redirects.
+            ok (bool): Whether the page loaded successfully. Defaults to True.
+        """
         self.text = text
         self.url = url
         self.status_code = 200 if ok else 403
@@ -185,5 +210,10 @@ class BrowserResponse:
         self.encoding = "utf-8"
 
     def raise_for_status(self):
+        """Raise an exception if the response status indicates failure.
+
+        Raises:
+            Exception: If the status code is 400 or above.
+        """
         if self.status_code >= 400:
             raise Exception(f"HTTP {self.status_code} for {self.url}")

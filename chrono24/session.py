@@ -35,18 +35,36 @@ _use_browser = False
 
 
 def _http_get(url, **kwargs):
-    """Low-level HTTP GET — the single function tests replace."""
+    """Perform a low-level HTTP GET request.
+
+    Args:
+        url (str): URL to fetch.
+        **kwargs: Additional keyword arguments passed to the HTTP client.
+
+    Returns:
+        Response: The HTTP response object.
+    """
     if _IMPERSONATE:
         return _http.get(url, impersonate=_IMPERSONATE, **kwargs)
     return _http.get(url, **kwargs)
 
 
 def _make_request(url, **kwargs):
-    """GET with transparent Cloudflare challenge handling.
+    """Perform a GET request with transparent Cloudflare challenge handling.
 
-    Uses curl_cffi (or requests) for speed.  On the first Cloudflare managed
-    challenge, switches to a persistent headless Chrome session for the rest
-    of the process lifetime.
+    Uses curl_cffi (or requests) for speed. On the first Cloudflare managed
+    challenge, switches to a persistent Chrome session for the rest of the
+    process lifetime.
+
+    Args:
+        url (str): URL to fetch.
+        **kwargs: Additional keyword arguments passed to the HTTP client.
+
+    Returns:
+        Response: The HTTP response object, or a BrowserResponse if the browser was used.
+
+    Raises:
+        BotChallengeException: If a challenge is encountered and no browser backend is available.
     """
     global _use_browser
 
@@ -79,7 +97,14 @@ def _make_request(url, **kwargs):
 
 
 def _is_transient_error(error):
-    """Whether a failed request is worth retrying."""
+    """Determine whether a failed request is worth retrying.
+
+    Args:
+        error (Exception): The exception raised by the request.
+
+    Returns:
+        bool: True if the error is transient (429 or 5xx), False otherwise.
+    """
     if isinstance(error, _requests_lib.HTTPError):
         status = error.response.status_code
         return status == 429 or status >= 500

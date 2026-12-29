@@ -9,7 +9,7 @@
 [Chrono24](https://www.chrono24.com/) API wrapper
 
 [![pypiv](https://img.shields.io/pypi/v/chrono24.svg)](https://pypi.python.org/pypi/chrono24)
-[![Python 3.7+](https://img.shields.io/badge/python-3.7+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![tests](https://github.com/irahorecka/chrono24/actions/workflows/ci.yaml/badge.svg)](https://github.com/irahorecka/chrono24/actions)
 [![Licence](https://img.shields.io/badge/license-MIT-blue.svg)](https://raw.githubusercontent.com/irahorecka/chrono24/main/LICENSE)
 
@@ -27,7 +27,7 @@ pip install chrono24[all]           # everything
 Chrono24 uses Cloudflare, which may challenge automated requests. The library handles this automatically:
 
 1. **`curl_cffi`** (optional) — makes requests with a real Chrome TLS fingerprint, avoiding challenges triggered by TLS detection alone.
-2. **`selenium`** (optional) — when a managed challenge is served, a Chrome instance solves it and continues fetching pages through the browser session. Requires Chrome to be installed.
+2. **`selenium`** (optional) — when a managed challenge is served, a Chrome instance solves it and continues fetching pages through the browser session. Requires Chrome to be installed on the machine.
 3. **Fallback** — without either extra, challenges raise `BotChallengeException`.
 
 For best results: `pip install chrono24[all]`
@@ -116,10 +116,10 @@ Example output from `.detailed_search`, which extends results from `.search`:
     'description': '41mm Blue Diamond Dial 2022 - 126334',
     'price': '$16,553',
     'shipping_price': '$396',
-    'location': 'Düsseldorf, Germany.',
+    'location': 'Düsseldorf, Germany',
     'merchant_name': 'Dealer',
     'badge': 'Professional',
-    'image_urls': [...],  # List of image URLs
+    'image_urls': [...],
     'listing_code': 'J8S2V6',
     'brand': 'Rolex',
     'model': 'Datejust 41',
@@ -133,11 +133,11 @@ Example output from `.detailed_search`, which extends results from `.search`:
     'availability': 'Item needs to be procured',
     'case_diameter': '41 mm',
     'bracelet_color': 'Steel',
-    'availabe_payments': [...],  # List of available payment methods
+    'availabe_payments': [...],
     'anticipated_delivery': 'Latest anticipated delivery on 1/22',
     'merchant_rating': '4.4',
     'merchant_reviews': '196',
-    'merchant_badges': [...],  # List of merchant badges
+    'merchant_badges': [...],
 }
 ```
 
