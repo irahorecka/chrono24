@@ -5,8 +5,18 @@ build-backend = "flit_core.buildapi"
 [project]
 name = "chrono24"
 dynamic = ["version"]
-description = "Chrono24 API wrapper"
+description = "Scrape watch listings and prices from Chrono24 in Python"
 readme = "README.md"
+keywords = [
+    "chrono24",
+    "watches",
+    "watch prices",
+    "horology",
+    "timepieces",
+    "marketplace",
+    "scraper",
+    "web scraping",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ira Horecka", email = "ira89@icloud.com" }]
@@ -35,3 +45,5 @@ all = ["selenium>=4.0.0", "undetected-chromedriver>=3.5.0", "curl_cffi>=0.6.0"]
 
 [project.urls]
 Homepage = "https://github.com/irahorecka/chrono24"
+Source = "https://github.com/irahorecka/chrono24"
+Issues = "https://github.com/irahorecka/chrono24/issues"
